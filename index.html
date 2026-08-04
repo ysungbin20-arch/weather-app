@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>날씨 조회</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0f172a;
+    --card: #1e293b;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    background: linear-gradient(135deg, #0f172a, #1e3a5f);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 16px;
+  }
+  h1 { font-size: 1.6rem; margin-bottom: 24px; }
+  form {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 24px;
+  }
+  input[type="text"] {
+    flex: 1;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #334155;
+    background: var(--card);
+    color: var(--text);
+    font-size: 1rem;
+    outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--accent); }
+  button {
+    padding: 12px 18px;
+    border-radius: 10px;
+    border: none;
+    background: var(--accent);
+    color: #0f172a;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 1rem;
+  }
+  button:hover { opacity: 0.9; }
+  .card {
+    width: 100%;
+    max-width: 420px;
+    background: var(--card);
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+  }
+  .current { text-align: center; margin-bottom: 20px; }
+  .current .place { color: var(--muted); font-size: 0.95rem; }
+  .current .temp { font-size: 3rem; font-weight: 700; margin: 8px 0; }
+  .current .desc { font-size: 1.1rem; color: var(--accent); }
+  .meta { display: flex; justify-content: space-around; margin-top: 16px; font-size: 0.9rem; color: var(--muted); }
+  .forecast {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+    margin-top: 20px;
+  }
+  .forecast .day { text-align: center; background: #0f172a; border-radius: 10px; padding: 10px 4px; }
+  .forecast .day .d { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
+  .forecast .day .t { font-size: 0.85rem; }
+  .status { color: var(--muted); margin-top: 16px; min-height: 1.2em; text-align: center; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <h1>🌤️ 날씨 조회</h1>
+  <form id="search-form">
+    <input type="text" id="city-input" placeholder="도시 이름 (예: 서울, 성동구, Tokyo)" autocomplete="off" />
+    <button type="submit">검색</button>
+  </form>
+
+  <div id="status" class="status">도시 이름을 입력하고 검색해 보세요.</div>
+
+  <div id="result" class="card hidden">
+    <div class="current">
+      <div class="place" id="place"></div>
+      <div class="temp" id="temp"></div>
+      <div class="desc" id="desc"></div>
+      <div class="meta">
+        <div>체감 <span id="feels"></span>℃</div>
+        <div>습도 <span id="humidity"></span>%</div>
+        <div>풍속 <span id="wind"></span>m/s</div>
+      </div>
+    </div>
+    <div class="forecast" id="forecast"></div>
+  </div>
+
+<script>
+const WEATHER_CODES = {
+  0: "맑음", 1: "대체로 맑음", 2: "구름 조금", 3: "흐림",
+  45: "안개", 48: "서리 안개",
+  51: "이슬비 약함", 53: "이슬비", 55: "이슬비 강함",
+  61: "비 약함", 63: "비", 65: "비 강함",
+  66: "얼어붙는 비", 67: "얼어붙는 비 강함",
+  71: "눈 약함", 73: "눈", 75: "눈 강함", 77: "싸락눈",
+  80: "소나기 약함", 81: "소나기", 82: "소나기 강함",
+  85: "소낙눈 약함", 86: "소낙눈 강함",
+  95: "뇌우", 96: "뇌우(우박 약함)", 99: "뇌우(우박 강함)"
+};
+
+const form = document.getElementById("search-form");
+const input = document.getElementById("city-input");
+const statusEl = document.getElementById("status");
+const resultEl = document.getElementById("result");
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const query = input.value.trim();
+  if (!query) return;
+  await search(query);
+});
+
+async function search(query) {
+  statusEl.textContent = "검색 중...";
+  resultEl.classList.add("hidden");
+  try {
+    const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=ko&format=json`);
+    const geoData = await geoRes.json();
+    if (!geoData.results || geoData.results.length === 0) {
+      statusEl.textContent = "해당 지역을 찾을 수 없어요. 다른 이름으로 시도해 보세요.";
+      return;
+    }
+    const place = geoData.results[0];
+    const { latitude, longitude, name, admin1, country } = place;
+
+    const wRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`);
+    const wData = await wRes.json();
+
+    renderResult({ name, admin1, country }, wData);
+    statusEl.textContent = "";
+  } catch (err) {
+    statusEl.textContent = "오류가 발생했어요: " + err.message;
+  }
+}
+
+function renderResult(place, wData) {
+  const cur = wData.current;
+  document.getElementById("place").textContent = [place.name, place.admin1, place.country].filter(Boolean).join(", ");
+  document.getElementById("temp").textContent = `${Math.round(cur.temperature_2m)}℃`;
+  document.getElementById("desc").textContent = WEATHER_CODES[cur.weather_code] ?? "-";
+  document.getElementById("feels").textContent = Math.round(cur.apparent_temperature);
+  document.getElementById("humidity").textContent = cur.relative_humidity_2m;
+  document.getElementById("wind").textContent = cur.wind_speed_10m;
+
+  const forecastEl = document.getElementById("forecast");
+  forecastEl.innerHTML = "";
+  const days = wData.daily.time;
+  days.forEach((day, i) => {
+    const d = new Date(day);
+    const label = i === 0 ? "오늘" : `${d.getMonth() + 1}/${d.getDate()}`;
+    const max = Math.round(wData.daily.temperature_2m_max[i]);
+    const min = Math.round(wData.daily.temperature_2m_min[i]);
+    const div = document.createElement("div");
+    div.className = "day";
+    div.innerHTML = `<div class="d">${label}</div><div class="t">${max}° / ${min}°</div>`;
+    forecastEl.appendChild(div);
+  });
+
+  resultEl.classList.remove("hidden");
+}
+
+// 첫 진입 시 서울 날씨 기본 표시
+search("서울");
+</script>
+</body>
+</html>
